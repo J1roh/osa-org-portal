@@ -1,0 +1,103 @@
+@import 'tailwindcss';
+
+/* OSA Portal Branding Guide colors. Flat surfaces, no gradients. */
+@theme {
+  --color-navy: #1a1851;
+  --color-ink: #11103a;
+  --color-gold: #fcb316;
+  --color-canvas: #f8fafc;
+  --color-line: #e2e8f0;
+  --color-text: #0f172a;
+  --color-muted: #64748b;
+  --color-surface-2: #f1f5f9;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+body { @apply bg-canvas text-text font-sans antialiased; }
+h1, h2, h3, h4 { @apply font-display; }
+@layer base { :focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; } }
+
+/* Dashboard dark theme (SaaSable / Discord references). Scoped to .dash so public pages keep the light palette.
+   The brand tokens are remapped by role: "white" = card surface, "canvas" = page, "navy" = light foreground/primary.
+   Flat surfaces only, no gradients. */
+.dash {
+  color-scheme: dark;
+  --color-canvas: #0c0b1d;
+  --color-white: #14132c;
+  --color-line: #25243f;
+  --color-text: #e8e7f3;
+  --color-muted: #8e8dab;
+  --color-navy: #ecebfa;
+  --color-ink: #08071a;
+  --color-surface-2: #1b1a37;
+  /* status colors tuned for dark surfaces */
+  --color-emerald-600: #34d399; --color-emerald-700: #6ee7b7; --color-emerald-50: #0f2a24; --color-emerald-200: #1d4a3d;
+  --color-rose-600: #fb7185; --color-rose-700: #fda4af; --color-rose-50: #2c1322; --color-rose-200: #55223a; --color-rose-500: #f43f5e;
+  --color-amber-600: #fbbf24; --color-amber-500: #f59e0b; --color-amber-50: #2b2212; --color-amber-200: #4d3b17;
+  --color-slate-500: #8e8dab;
+  background: var(--color-canvas);
+  color: var(--color-text);
+}
+.dash ::-webkit-scrollbar { width: 10px; height: 10px; }
+.dash ::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 9px; border: 2px solid var(--color-canvas); }
+/* Light dashboard: same layout, brand palette back on. Toggle in the top bar, saved per browser. */
+.dash.light {
+  color-scheme: light;
+  --color-canvas: #f6f7fb;
+  --color-white: #ffffff;
+  --color-line: #e4e6ef;
+  --color-text: #12112b;
+  --color-muted: #6b6b85;
+  --color-navy: #1a1851;
+  --color-ink: #11103a;
+  --color-surface-2: #f0f1f7;
+  --color-emerald-600: #059669; --color-emerald-700: #047857; --color-emerald-50: #ecfdf5; --color-emerald-200: #a7f3d0;
+  --color-rose-600: #e11d48; --color-rose-700: #be123c; --color-rose-50: #fff1f2; --color-rose-200: #fecdd3; --color-rose-500: #f43f5e;
+  --color-amber-600: #b45309; --color-amber-500: #f59e0b; --color-amber-50: #fffbeb; --color-amber-200: #fde68a;
+  --color-slate-500: #64748b;
+}
+
+/* Rich text from the announcement editor (the server keeps only these tags) */
+.rich ul { list-style: disc; padding-left: 1.25rem; }
+.rich ol { list-style: decimal; padding-left: 1.25rem; }
+.rich blockquote { border-left: 3px solid var(--color-line); padding-left: 0.75rem; color: var(--color-muted); }
+.rich code { font-family: var(--font-mono); font-size: 0.85em; background: var(--color-canvas); border: 1px solid var(--color-line); border-radius: 4px; padding: 0 0.25rem; }
+.rich p, .rich div, .rich ul, .rich ol, .rich blockquote, .rich pre, .rich h2, .rich h3, .rich h4 { margin: 0.25rem 0; }
+
+/* Help center article text (sanitized HTML from the staff editor) */
+.help-body > * + * { margin-top: 1rem; }
+.help-body h2 { padding-top: 1rem; font-size: 1.25rem; font-weight: 600; color: var(--color-navy); }
+.help-body h3 { font-size: 1.05rem; font-weight: 600; color: var(--color-navy); }
+.help-body ul { list-style: disc; padding-left: 1.25rem; }
+.help-body ol { list-style: decimal; padding-left: 1.25rem; }
+.help-body li + li { margin-top: 0.4rem; }
+.help-body li::marker { color: var(--color-gold); font-weight: 700; }
+.help-body b, .help-body strong { color: var(--color-navy); }
+.help-body blockquote { border-left: 3px solid var(--color-line); padding-left: 1rem; color: var(--color-muted); }
+.help-body h4 { font-weight: 600; color: var(--color-navy); }
+.help-body code { font-family: var(--font-mono); font-size: 0.85em; background: var(--color-canvas); border: 1px solid var(--color-line); border-radius: 4px; padding: 0 0.25rem; }
+
+/* Shared by both editors' output: callout, code block, small text, spoiler, links */
+:is(.rich, .help-body) blockquote.callout { border-left: 2px solid var(--color-gold); background: white; padding: 0.5rem 1rem; font-family: var(--font-mono); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.15em; color: var(--color-gold); }
+:is(.rich, .help-body) pre { white-space: pre-wrap; font-family: var(--font-mono); font-size: 0.85em; background: var(--color-canvas); border: 1px solid var(--color-line); border-radius: 6px; padding: 0.5rem 0.75rem; }
+:is(.rich, .help-body) .subtext, :is(.rich, .help-body) small { font-size: 0.75rem; color: var(--color-muted); }
+:is(.rich, .help-body) a { font-weight: 600; color: var(--color-navy); text-decoration: underline; }
+:is(.rich, .help-body) a:hover { color: var(--color-gold); }
+.rich h2 { font-size: 1.15rem; font-weight: 600; color: var(--color-navy); }
+.rich h3 { font-size: 1rem; font-weight: 600; color: var(--color-navy); }
+.rich h4 { font-weight: 600; color: var(--color-navy); }
+/* Spoiler: hidden until hovered or tapped; in the editor it stays readable */
+.spoiler { border-radius: 3px; background: var(--color-text); color: transparent; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.spoiler:hover, .spoiler:active { background: var(--color-line); color: inherit; }
+[contenteditable] .spoiler { background: var(--color-line); color: inherit; outline: 1px dashed var(--color-muted); }
+
+/* Skeleton bones (motion.dev "animate view skeleton"): one light band sweeps across, 1.5s ease-in-out, forever */
+.bone {
+  background: linear-gradient(90deg, var(--color-line) 25%, var(--color-surface-2) 50%, var(--color-line) 75%);
+  background-size: 200% 100%;
+  animation: bone 1.5s ease-in-out infinite;
+}
+@keyframes bone { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }

@@ -1,0 +1,10 @@
+node_modules
+dist
+uploads
+.env
+.env.*
+!.env.example
+database/backups
+dev-server.log
+dev-server.err
+*.log

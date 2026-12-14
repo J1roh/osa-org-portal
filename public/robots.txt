@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /org
+Disallow: /admin
+Disallow: /api
+Disallow: /signin
+Disallow: /set-password
+Allow: /

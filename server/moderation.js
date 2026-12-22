@@ -42,7 +42,7 @@ async function fires(rule, { post_id, org_id, body, member_created_at }) {
 export async function checkPost(req, post_id) {
   // captions are part of what the rules read
   const p = await one(`SELECT id, org_id, CONCAT_WS('\n', body, (SELECT GROUP_CONCAT(caption SEPARATOR '\n') FROM post_photo WHERE post_id = post.id)) body FROM post WHERE id = ?`, [post_id])
-  const author = req.user.kind === 'member' ? await one('SELECT created_at FROM member WHERE id = ?', [req.user.id]) : null
+  const author = req.user.kind === 'member' ? await one('SELECT created_at FROM organization_member WHERE id = ?', [req.user.id]) : null
   const fired = []
   for (const rule of await q('SELECT id, name, kind, config, severity, action FROM moderation_rules WHERE enabled')) {
     const note = await fires(rule, { post_id, org_id: p.org_id, body: p.body, member_created_at: author?.created_at })

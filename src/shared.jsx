@@ -115,7 +115,7 @@ function RoleEditor({ base, cat, role, editable, onRemove, onSaved, onCancel, er
         <h2 className="text-sm font-bold uppercase tracking-wide text-navy">{role.id ? `Edit role — ${role.name}` : 'New role'}</h2>
         {onRemove && <Button kind="danger" className="py-1.5" onClick={onRemove}><Trash2 className="size-4" />Delete role</Button>}
       </div>
-      <Tabs className="mt-4" value={tab} onChange={setTab} tabs={[['display', 'Display'], ['perms', 'Permissions'], ...(role.id ? [['people', `Members (${role.people})`]] : [])]} />
+      <Tabs className="mt-4" value={tab} onChange={setTab} tabs={[['display', 'Display'], ['perms', 'Permissions'], ...(role.id ? [['people', `${base === '/admin' ? 'Members' : 'Organization members'} (${role.people})`]] : [])]} />
       {role.is_system ? <p className="mt-5 rounded-xl border border-line bg-canvas/50 p-4 text-sm text-muted"><Lock className="mr-1.5 inline size-4 text-gold" />This is the top role. It always has every permission and cannot be changed.</p>
         : !editable && <p className="mt-5 text-sm text-muted">View only. This role is ranked at or above yours.</p>}
 
@@ -190,7 +190,7 @@ function RoleMembers({ base, role, editable }) {
     <div className="mt-5 space-y-4">
       <div className="flex flex-wrap gap-3">
         <div className="relative min-w-48 flex-1">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search members" className={cx(inputCls, 'py-2.5 pr-10')} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={base === '/admin' ? 'Search members' : 'Search organization members'} className={cx(inputCls, 'py-2.5 pr-10')} />
           <Search className="absolute right-3 top-3 size-4 text-muted" />
         </div>
         {editable && !!others.length && (
@@ -308,8 +308,6 @@ export const Panel = ({ title, sub, action, children, className }) => (
     {children}
   </Card>
 )
-export const RailCard = Panel
-
 // KPI strip: one bordered card split into columns (SaaSable "Unique Visitors | Page View | ...")
 const COLS = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 xl:grid-cols-4', 5: 'sm:grid-cols-3 xl:grid-cols-5' }
 export const Stats = ({ children }) => {

@@ -22,7 +22,8 @@ async function ensure(table, key, extra = {}, after) {
 }
 const J = JSON.stringify, A = (...p) => J(p)
 // Copy a demo image into uploads/ the same way an upload lands (random stored name)
-const media = (name) => { const stored = randomBytes(16).toString('hex') + (name.match(/\.(mp4|webm)$/)?.[0] || ''); // videos keep their extension, as uploads do copyFileSync(new URL(`./seed-media/${name}`, import.meta.url), new URL(`../uploads/${stored}`, import.meta.url)); return stored }
+const media = (name) => { const stored = randomBytes(16).toString('hex') + (name.match(/\.(mp4|webm)$/)?.[0] || '') // videos keep their extension, as uploads do
+  copyFileSync(new URL(`./seed-media/${name}`, import.meta.url), new URL(`../uploads/${stored}`, import.meta.url)); return stored }
 
 // `--bare` (reset-data.bat option 4): only the Super Admin role and the superadmin account, nothing else.
 if (process.argv.includes('--bare')) {
@@ -101,9 +102,9 @@ async function org(name, acronym, org_type, status, [leaderName, leaderId]) {
   const id = await ensure('organization', { name }, { acronym, org_type, status, adviser: 'TBA', description: `${name} of USTP.`, mission: 'We run workshops, competitions and outreach programs for students in our field, and partner with other organizations on campus-wide events.', how_to_join: 'Watch for our membership drive at the start of each semester, or message us any time. Open to all USTP students.' })
   const leaderRole = await ensure('org_role', { org_id: id, name: 'President' }, { rank_no: 0, perms: J(allPerms(ORG_PERMS)), is_system: true })
   await ensure('org_role', { org_id: id, name: 'Secretary' }, { rank_no: 2, perms: A('view.files', 'view.activities', 'view.members', 'view.announcements', 'view.posts', 'act.files_submit', 'act.activities_manage', 'act.posts_write') })
-  const memberRole = await ensure('org_role', { org_id: id, name: 'Member' }, { rank_no: 9, perms: A('view.activities', 'view.announcements', 'view.posts'), is_default: true })
-  const lead = await ensure('member', { username: leaderId }, () => ({ org_id: id, full_name: leaderName, student_id: leaderId, position: 'President', role_id: leaderRole, password_hash: hashPassword(SEED_DEMO_PASSWORD) }))
-  await ensure('member', { org_id: id, student_id: leaderId.slice(0, -1) + '9' }, { full_name: 'Sample Member', position: 'Member', role_id: memberRole, parent_id: lead })
+  const memberRole = await ensure('org_role', { org_id: id, name: 'Organization member' }, { rank_no: 9, perms: A('view.activities', 'view.announcements', 'view.posts'), is_default: true })
+  const lead = await ensure('organization_member', { username: leaderId }, () => ({ org_id: id, full_name: leaderName, student_id: leaderId, position: 'President', role_id: leaderRole, password_hash: hashPassword(SEED_DEMO_PASSWORD) }))
+  await ensure('organization_member', { org_id: id, student_id: leaderId.slice(0, -1) + '9' }, { full_name: 'Sample Member', position: 'Organization member', role_id: memberRole, parent_id: lead })
   return { id, lead }
 }
 const css = await org('Computer Science Student Society', 'CS3', 'academic', 'accredited', ['Juan Dela Cruz', '2023300101'])
@@ -135,7 +136,7 @@ async function seedFiles(o, acr, plan) {
     const at = new Date(Date.now() - (30 - i) * 864e5)
     const f = `docs/${acr}/${slug(name)}.pdf`, size = statSync(new URL(`./seed-media/${f}`, import.meta.url)).size
     const file_id = (await q('INSERT INTO file SET ?', [{ org_id: o.id, original_name: `${acr} - ${name.replace(/[\\/:*?"<>|]/g, '-')}.pdf`, stored_name: media(f), mime: 'application/pdf', size, uploaded_at: at }])).insertId
-    const by = (await one('SELECT full_name FROM member WHERE id = ?', [o.lead])).full_name
+    const by = (await one('SELECT full_name FROM organization_member WHERE id = ?', [o.lead])).full_name
     await q('INSERT INTO submission SET ?', [{ org_id: o.id, term_id: term.id, requirement_name: name, file_id, status: st, submitted_by: by, created_at: at,
       ...(st === 'to_review' ? {} : { reviewed_by: 'OSA Staff' }), ...(st === 'to_revise' ? { remarks: REMARKS[i % REMARKS.length] } : {}) }])
   }
@@ -155,7 +156,7 @@ await ensure('activity', { org_id: css.id, title: 'Intro to Git Workshop' }, { a
 
 // A sample post with photos, reactions from another org and OSA, and a comment thread
 const hrsAgo = (h) => new Date(Date.now() - h * 36e5)
-const [kdtLead, cssLead] = [await one('SELECT id, full_name FROM member WHERE id = ?', [kdt.lead]), await one('SELECT id, full_name FROM member WHERE id = ?', [css.lead])]
+const [kdtLead, cssLead] = [await one('SELECT id, full_name FROM organization_member WHERE id = ?', [kdt.lead]), await one('SELECT id, full_name FROM organization_member WHERE id = ?', [css.lead])]
 const superId = (await one("SELECT id FROM admin WHERE username = 'superadmin'")).id
 const post = await ensure('post', { org_id: css.id, body: 'Freshmen Coding Bootcamp is a wrap! 🎉\n\n120 first-year students wrote their first Python programs with 15 of our officers as mentors. Thank you to everyone who joined, and see you at CS Week 2027.' },
   { author_name: cssLead.full_name, activity_id: bootcamp, created_at: hrsAgo(5), layout: 'grid' },
@@ -196,11 +197,11 @@ if (process.argv.includes('--qa')) {
   const lastN = ['Macasero', 'Caalim', 'Cañete', 'Beatisula', 'Pagalan', 'Ang', 'Narisma', 'Lomopog', 'Bacalso', 'Roldan', 'Preciado', 'Magarin']
   for (const [k, o] of Object.entries(orgs)) {
     const role = (await one('SELECT id FROM org_role WHERE org_id = ? AND is_default', [o.id])).id
-    for (let i = 0; i < 12; i++) await ensure('member', { org_id: o.id, student_id: `2024${String(o.id).padStart(3, '0')}${String(i).padStart(3, '0')}` },
-      { full_name: `${first[i]} ${lastN[(i + k.length) % 12]}`, position: 'Member', role_id: role, parent_id: o.lead })
+    for (let i = 0; i < 12; i++) await ensure('organization_member', { org_id: o.id, student_id: `2024${String(o.id).padStart(3, '0')}${String(i).padStart(3, '0')}` },
+      { full_name: `${first[i]} ${lastN[(i + k.length) % 12]}`, position: 'Organization member', role_id: role, parent_id: o.lead })
   }
   const leads = {}
-  for (const [k, o] of Object.entries(orgs)) leads[k] = { ...(await one('SELECT id, full_name FROM member WHERE id = ?', [o.lead])), org: o, name: (await one('SELECT name FROM organization WHERE id = ?', [o.id])).name }
+  for (const [k, o] of Object.entries(orgs)) leads[k] = { ...(await one('SELECT id, full_name FROM organization_member WHERE id = ?', [o.lead])), org: o, name: (await one('SELECT name FROM organization WHERE id = ?', [o.id])).name }
   const reactors = [...Object.values(leads).map((l) => [`m${l.id}`, `${l.name} · ${l.full_name}`]), [`a${superId}`, 'Office of Student Affairs · Super Admin']]
   const kinds = ['like', 'love', 'congrats', 'clap', 'wow']
   const lines = ['Congrats! 🎉', 'See you there!', 'This is so helpful, thank you.', 'Shared with our members.', 'Proud of you all!']

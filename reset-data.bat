@@ -21,7 +21,7 @@ for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd-HHmm
 if not exist database\backups mkdir database\backups
 
 echo Backing up the database...
-"%MYSQL%\mysqldump.exe" -u root %DB% > "database\backups\%DB%-%TS%-before-reset.sql" || (echo Backup failed, nothing was deleted. & pause & exit /b 1)
+"%MYSQL%\mysqldump.exe" -u root --single-transaction --routines --triggers %DB% > "database\backups\%DB%-%TS%-before-reset.sql" || (echo Backup failed, nothing was deleted. & pause & exit /b 1)
 echo Moving uploaded files to database\backups\uploads-%TS% ...
 if exist uploads move uploads "database\backups\uploads-%TS%" >nul || (echo Could not move uploads, is a file open? Nothing was deleted. & pause & exit /b 1)
 mkdir uploads

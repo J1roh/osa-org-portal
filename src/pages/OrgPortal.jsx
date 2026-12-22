@@ -23,7 +23,7 @@ export default function OrgPortal() {
     { to: '/org', label: 'Overview', icon: LayoutDashboard, end: true },
     can('view.files') && { to: '/org/files', label: 'Requirements', icon: FolderCheck, group: 'Work' },
     can('view.activities') && { to: '/org/activities', label: 'Activities', icon: CalendarDays, group: 'Work' },
-    can('view.members') && { to: '/org/members', label: 'Members', icon: Users, group: 'Organization' },
+    can('view.members') && { to: '/org/members', label: 'Organization members', icon: Users, group: 'Organization' },
     user.is_system && { to: '/org/profile', label: 'Public profile', icon: Globe, group: 'Organization' }, // head of org only
     can('view.posts') && { to: '/org/moderation', label: 'Moderation', icon: Flag, group: 'Organization' },
     can('view.logs') && { to: '/org/logs', label: 'Change log', icon: History, group: 'Organization' },
@@ -304,10 +304,10 @@ const BackLink = ({ to }) => <Link to={to} className="mb-2 inline-flex items-cen
 // ---------- Members ----------
 function Members() {
   const [tab, setTab] = useState('list')
-  const tabs = [['list', 'Members'], ['roles', 'Roles & permissions']]
+  const tabs = [['list', 'Organization members'], ['roles', 'Roles & permissions']]
   return (
     <div>
-      <PageHead title="Members" sub="Every member needs a Personal Data Sheet (PDF)." />
+      <PageHead title="Organization members" sub="Every organization member needs a Personal Data Sheet (PDF)." />
       <Tabs className="mb-6" value={tab} onChange={setTab} tabs={tabs} />
       {tab === 'list' && <MemberList />}
       {tab === 'roles' && <RolesPanel base="/org" cat={ORG_PERMS} />}
@@ -326,7 +326,7 @@ function MemberList() {
   const below = (m) => user.is_system || m.rank_no > user.rank_no
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">{can('act.members_manage') && <Button kind="gold" onClick={() => setAdding(true)}><Plus className="size-4" />Add member</Button>}</div>
+      <div className="flex justify-end">{can('act.members_manage') && <Button kind="gold" onClick={() => setAdding(true)}><Plus className="size-4" />Add organization member</Button>}</div>
       <ErrorText>{error}</ErrorText>
       <Table head={['Name', 'Position', 'Role', 'Personal Data Sheet', 'Sign-in', '']}>
         {data.map((m) => (
@@ -344,7 +344,7 @@ function MemberList() {
             <Td className="whitespace-nowrap text-right">
               {can('act.members_manage') && (below(m) || m.id === user.id) && (
                 <button title="Send a setup or reset link" aria-label="Send a setup or reset link" className="rounded p-1.5 text-muted hover:bg-canvas"
-                  onClick={() => { const username = prompt('Username for this member', m.username || m.student_id || ''); username && run(async () => setCreds(await api(`/org/members/${m.id}/login`, { method: 'POST', body: { username } }))) }}><KeyRound className="size-4" /></button>
+                  onClick={() => { const username = prompt('Username for this organization member', m.username || m.student_id || ''); username && run(async () => setCreds(await api(`/org/members/${m.id}/login`, { method: 'POST', body: { username } }))) }}><KeyRound className="size-4" /></button>
               )}
               {(can('act.members_manage') || can('act.profile_edit')) && <button aria-label="Edit" className="rounded p-1.5 text-muted hover:bg-canvas" onClick={() => setEditing(m)}><Pencil className="size-4" /></button>}
               {can('act.members_manage') && !m.is_system && below(m) && (
@@ -357,7 +357,7 @@ function MemberList() {
       </Table>
       {adding && <MemberModal members={data} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); reload() }} />}
       {editing && <MemberModal member={editing} members={data} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />}
-      <Credentials creds={creds} onClose={() => setCreds(null)} who="this member" />
+      <Credentials creds={creds} onClose={() => setCreds(null)} who="this organization member" />
     </div>
   )
 }
@@ -385,7 +385,7 @@ function MemberModal({ member, members, onClose, onSaved }) {
     })
   }
   return (
-    <Modal open onClose={onClose} title={member ? `Edit ${member.full_name}` : 'Add member'}>
+    <Modal open onClose={onClose} title={member ? `Edit ${member.full_name}` : 'Add organization member'}>
       <form onSubmit={save} className="space-y-3">
         <Field label="Full name"><Input value={f.full_name} disabled={!details} onChange={(e) => setF({ ...f, full_name: e.target.value })} required /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -397,7 +397,7 @@ function MemberModal({ member, members, onClose, onSaved }) {
         </div>
         {!member && <Field label="Personal Data Sheet (PDF, required)"><input type="file" accept=".pdf" required onChange={(e) => { const f = e.target.files[0], p = f && fileProblem(f, ['pdf']); e.target.setCustomValidity(p || ''); e.target.reportValidity(); setPds(p ? null : f) }} className="text-sm" /></Field>}
         <ErrorText>{error}</ErrorText>
-        <Button busy={busy}>{member ? 'Save changes' : 'Add member'}</Button>
+        <Button busy={busy}>{member ? 'Save changes' : 'Add organization member'}</Button>
       </form>
     </Modal>
   )

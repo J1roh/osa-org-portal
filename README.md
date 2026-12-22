@@ -4,7 +4,7 @@ Rebuild of the OSA portal from `osa-portal-redesign.md`. The v1 prototype is arc
 
 - **Database:** MySQL / MariaDB (XAMPP), same as the v1 documentation. Database name `osa_portal` (v1's `osa_orgs` is not touched).
 - **Server:** Node + Express (`server/index.js`). Serves the API and the web app on one port.
-- **Web app:** React, Tailwind CSS, Motion, GSAP, Leaflet + OpenStreetMap (`src/`).
+- **Web app:** React, Tailwind CSS, Motion, GSAP, MapLibre GL with OpenFreeMap tiles and OpenStreetMap place search (`src/`).
 
 ## Run it
 
@@ -39,23 +39,34 @@ New schema change: add the next numbered file (for example `003_add_x.sql`) with
 
 **Security**
 
-- Two DB logins. The app connects as `DB_USER` (`SELECT, INSERT, UPDATE, DELETE` on `osa_portal` only, never `root`; the server refuses to start as root). Migrations use `DB_ADMIN_USER`.
-- Passwords are hashed with scrypt (Node's built-in `crypto.scryptSync`, random 16-byte salt per password, constant-time compare). Plain-text passwords are never stored.
+- Two DB logins. The app connects as `DB_USER` (`SELECT, INSERT, UPDATE, DELETE, EXECUTE` on `osa_portal` only, never `root`; the server refuses to start as root). Migrations use `DB_ADMIN_USER`.
+- Stored functions, procedures and views run as `SQL SECURITY INVOKER`, so they never give the app more rights than its own login.
+- Passwords are hashed with bcrypt (cost 12). Older scrypt hashes still verify and are upgraded at the next sign-in. Plain-text passwords are never stored.
 - Every query names its columns; no `SELECT *`. No API response includes a password hash.
 - Personal Data Sheets, student IDs and member emails: in OSA only roles with "Personal Data Sheets" (`view.pds`) see them; in an org only roles with the member-list view, plus each member for their own PDS. Enforced on the server.
 - All values go through `?` placeholders (mysql2 parameterized queries).
 
+## Database rules and the course lessons
+
+- `BUSINESS-RULES.md` lists every rule (R1 to R14) and where it is enforced: stored functions, procedures, triggers, CHECK constraints and views (migrations 020 to 023).
+- `database/showcase/lesson_showcase.sql` runs one query for each SQL topic of CS214 (joins, subqueries, CTE, RANK, ROLLUP, views WITH CHECK OPTION, routines, triggers, locking, data dictionary, EXPLAIN) without changing any data: `mysql -t --force -u osa_app -p osa_portal < database/showcase/lesson_showcase.sql`.
+- The group's Data Analyst, Data Designer and Data Administrator documents and the Course Alignment document describe this same database (`../References/Aligned 12-21-2026/`).
+
 ## Checks
 
-Run these against a scratch database (they add test rows): set `DB_NAME=osa_scratch`, `npm run db`, start the server with `PORT=5181`, then:
+`npm run check:all` runs every check script, each on a freshly rebuilt scratch database (`osa_check`, port 5181), and prints PASS or FAIL per script. It never touches `osa_portal`. MySQL must be running.
 
-- `set BASE=http://localhost:5181/api&& npm test`: 23 end-to-end rule checks.
-- `set BASE=http://localhost:5181/api&& node server/check-posts.js`: posts API.
-- `set BASE=http://localhost:5181&& node server/check-security.js`: no password hashes in any response; PDS access per role.
-- `set BASE=http://localhost:5181&& node server/check-features.js`: follows, moderation (rules, reports, threshold, actions, appeals, restrictions), announcements (sanitizing, drafts, schedule, audience, edits), reset links, split logs.
-- `node server/check-hash.js`: bcrypt hashing and old scrypt hashes still verifying (no database needed).
+| Script | What it checks |
+| --- | --- |
+| `check.js` (`npm test`) | Approval workflow and database rules R1 to R5, R11 to R13 |
+| `check-posts.js` | Posts API: photos, reactions, comments, moderation, reposts |
+| `check-terms.js` | School years and re-accreditation |
+| `check-security.js` | No password hashes in any response; PDS access per role |
+| `check-features.js` | Follows, moderation, announcements, reset links, split logs |
+| `check-help.js` | Help center articles |
+| `check-hash.js` | bcrypt hashing and old scrypt hashes still verifying (no database needed) |
 
-Use a freshly built scratch database for each run: `check-posts.js` counts the seeded posts.
+To run one script by hand, start the server on a scratch database and set `BASE` (`http://localhost:5181/api` for check, check-posts and check-terms; `http://localhost:5181` for the others).
 
 ## Accounts
 
@@ -68,9 +79,10 @@ Nobody sees or sets another person's password. Creating an account, or resetting
 - **Accounts:** no self sign-up. OSA creates the org account (Organizations → Create organization account) and gets a one-time password plus a ready email draft to send to the student leader. The portal never sends email on its own.
 - **Roles (both sides):** Discord-style. Custom names, a rank, view toggles per section and action toggles. Actions need their section's view. A role only manages roles ranked below it, and cannot grant permissions it does not have. The org leader role and the Super Admin role always keep full power.
 - **Statuses:** files are To Review, To Revise or Approved. Dates show as MM/DD/YYYY.
-- **Activities:** in campus uses a strict fuzzy venue search (saved value must match the list, or be marked Unlisted for OSA to verify and add with one click). Outside campus uses a map picker (Leaflet + OpenStreetMap, free; no Google key needed) that saves place name, address, coordinates and OSM place id.
+- **Activities:** in campus uses a strict fuzzy venue search (saved value must match the list, or be marked Unlisted for OSA to verify and add with one click). Outside campus uses a map picker (MapLibre + OpenStreetMap, free; no Google key needed) that saves place name, address, coordinates and OSM place id.
 - **Routing:** editable in Settings. The step marked "final OSA approval" publishes the event to the landing page. Rejecting needs a reason. The org is notified at every step and files the accomplishment report after the event.
 - **Change logs:** every change is written to `change_log` (database triggers block edits and deletes).
+- **Approvals:** each decision runs in the database as `sp_decide_activity`: one transaction with the activity row locked, so two reviewers can never both move the same activity.
 
 ## Known limits
 

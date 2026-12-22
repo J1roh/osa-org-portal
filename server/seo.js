@@ -23,7 +23,7 @@ async function describe(path, origin) {
   const media = (f) => f && `${origin}/api/public/media/${f}`
   let m = path.match(/^\/orgs\/(\d+)$/)
   if (m) {
-    const o = await one("SELECT id, name, acronym, description, logo_file, banner_file FROM organization WHERE id = ? AND status = 'accredited'", [m[1]])
+    const o = await one('SELECT id, name, acronym, description, logo_file, banner_file FROM v_accredited_organization WHERE id = ?', [m[1]])
     if (o) return { title: o.name, text: cut(o.description) || `${o.name}, a USTP student organization.`, image: media(o.banner_file || o.logo_file),
       ld: { '@context': 'https://schema.org', '@type': 'Organization', name: o.name, alternateName: o.acronym || undefined, url: `${origin}${path}`, logo: media(o.logo_file) || undefined, description: cut(o.description) || undefined } }
   }

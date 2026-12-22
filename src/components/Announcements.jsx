@@ -19,7 +19,7 @@ export const AnnouncementBody = ({ a, className }) => a.format === 'html'
 const STATE = { draft: ['Draft', 'bg-canvas text-muted'], scheduled: ['Scheduled', 'bg-gold/15 text-navy'] }
 // Who gets a notice, and the org portal page it can point to (same lists as server/announcements.js)
 export const TARGETS = [['all', 'All organizations'], ['pending', 'Pending accreditation'], ['accredited', 'Accredited'], ['chosen', 'Chosen organizations']]
-export const LINKS = [['/org/files', 'Requirements'], ['/org/activities', 'Activities'], ['/org/members', 'Members'], ['/org/profile', 'Public profile'], ['/org/guide', 'Process guide']]
+export const LINKS = [['/org/files', 'Requirements'], ['/org/activities', 'Activities'], ['/org/members', 'Organization members'], ['/org/profile', 'Public profile'], ['/org/guide', 'Process guide']]
 const audienceLabel = (a) => a.target === 'chosen' ? `${a.org_ids?.length || 0} organization(s)` : TARGETS.find(([v]) => v === a.target)?.[1]
 
 // Notice banners on an org's Overview; each account can hide them

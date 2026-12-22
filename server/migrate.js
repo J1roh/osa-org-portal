@@ -3,7 +3,7 @@
 //   node server/migrate.js down     roll back the last applied migration (down all: every one)
 //   node server/migrate.js status   list applied and pending migrations
 //   node server/migrate.js user     create the app's least-privilege DB user from DB_USER / DB_PASSWORD in .env
-// Runs as DB_ADMIN_USER (schema rights). The app itself connects as DB_USER, which only gets SELECT/INSERT/UPDATE/DELETE.
+// Runs as DB_ADMIN_USER (schema rights). The app itself connects as DB_USER, which only gets SELECT/INSERT/UPDATE/DELETE/EXECUTE.
 import mysql from 'mysql2/promise'
 import { readFileSync, readdirSync } from 'node:fs'
 import { adminConfig, DB_NAME } from './db.js'
@@ -54,8 +54,8 @@ if (cmd === 'up') {
   if (!user || !pw || user === 'root') throw new Error('Set DB_USER (not root) and DB_PASSWORD in .env first')
   await c.query('CREATE USER IF NOT EXISTS ?@? IDENTIFIED BY ?', [user, host, pw])
   await c.query('ALTER USER ?@? IDENTIFIED BY ?', [user, host, pw])
-  // Data only: no CREATE/ALTER/DROP/GRANT, and nothing outside this database.
-  await c.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${DB_NAME}\`.* TO ?@?`, [user, host])
-  console.log(`DB user ${user}@${host}: SELECT, INSERT, UPDATE, DELETE on ${DB_NAME}.*`)
+  // Data and stored routines only (EXECUTE): no CREATE/ALTER/DROP/GRANT, and nothing outside this database.
+  await c.query(`GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON \`${DB_NAME}\`.* TO ?@?`, [user, host])
+  console.log(`DB user ${user}@${host}: SELECT, INSERT, UPDATE, DELETE, EXECUTE on ${DB_NAME}.*`)
 } else throw new Error(`Unknown command "${cmd}". Use up, down [all], status or user.`)
 await c.end()

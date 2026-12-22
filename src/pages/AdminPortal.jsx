@@ -307,7 +307,7 @@ function Orgs() {
       </div>
       <ErrorText>{error}</ErrorText>
       {!shown.length ? <Empty>No organizations match{q && ` "${q}"`}.</Empty> : (
-      <Table head={['Organization', 'Leader', 'Members', 'Status', '']}>
+      <Table head={['Organization', 'Leader', 'Organization members', 'Status', '']}>
         {shown.map((o) => (
           <tr key={o.id}>
             <Td><button className="text-left font-medium text-navy hover:underline" onClick={() => setView(o)}>{o.name}</button><div className="text-xs capitalize text-muted">{o.acronym && `${o.acronym} · `}{o.org_type} · since {fmtDate(o.created_at)}</div></Td>

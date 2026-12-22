@@ -7,7 +7,7 @@ import { unlink, readFile, rename, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import sharp from 'sharp'
 import { join } from 'node:path'
-import { q, one, hashPassword, checkPassword, isLegacyHash, log, notify, requestContext } from './db.js'
+import { pool, q, one, hashPassword, checkPassword, isLegacyHash, log, notify, requestContext } from './db.js'
 import { passwordProblem } from '../shared/password.js'
 import { FILE_TYPES, MAX_MB, DOC_KINDS, MEDIA_KINDS, fileProblem, kindOf, isVideo } from '../shared/files.js'
 import mountFollows from './follows.js'
@@ -54,6 +54,8 @@ app.use('/api', api)
 
 function fail(status, message) { return Object.assign(new Error(message), { status }) }
 const must = (cond, msg, status = 400) => { if (!cond) throw fail(status, msg) }
+// Session kind -> table. 'member' is the session label of an organization member
+const TBL = { admin: 'admin', member: 'organization_member' }
 const text = (v) => (typeof v === 'string' ? v.trim() : '')
 
 // ---------- sessions ----------
@@ -71,7 +73,7 @@ async function loadUser(req) {
   }
   const u = await one(`SELECT m.id, m.username, m.full_name name, m.email, m.org_id, o.name org_name, o.logo_file org_logo, o.status org_status,
       r.id role_id, r.name role, r.rank_no, r.perms, r.is_system
-    FROM member m JOIN org_role r ON r.id = m.role_id JOIN organization o ON o.id = m.org_id
+    FROM organization_member m JOIN org_role r ON r.id = m.role_id JOIN organization o ON o.id = m.org_id
     WHERE m.id = ? AND m.is_active AND o.status <> 'inactive'`, [s.id])
   return u && { ...u, kind: 'member', perms: u.is_system ? allPerms(ORG_PERMS) : JSON.parse(u.perms) }
 }
@@ -118,7 +120,7 @@ api.get('/public', async (req, res) => {
     events: await q(`SELECT a.id, a.title, a.venue_name, a.location, a.start_date, a.end_date, a.poster_file, o.name org_name, o.acronym
       FROM activity a JOIN organization o ON o.id = a.org_id
       WHERE a.published_at IS NOT NULL AND a.status <> 'rejected' AND a.end_date >= CURDATE() ORDER BY a.start_date`),
-    orgs: await q("SELECT id, name, acronym, org_type, description, logo_file FROM organization WHERE status = 'accredited' ORDER BY name"),
+    orgs: await q('SELECT id, name, acronym, org_type, description, logo_file FROM v_accredited_organization ORDER BY name'),
     newOrgRequirements: await q("SELECT name FROM requirement WHERE category = 'accreditation_new' ORDER BY sort_no"),
     templates: await q('SELECT title, url, description FROM template ORDER BY sort_no, id'),
   })
@@ -127,12 +129,12 @@ api.get('/public', async (req, res) => {
 api.post('/login', async (req, res) => {
   const username = text(req.body.username), password = req.body.password || ''
   const admin = await one('SELECT id, password_hash FROM admin WHERE username = ? AND is_active', [username])
-  const member = !admin && await one(`SELECT m.id, m.password_hash FROM member m JOIN organization o ON o.id = m.org_id
+  const member = !admin && await one(`SELECT m.id, m.password_hash FROM organization_member m JOIN organization o ON o.id = m.org_id
     WHERE m.username = ? AND m.is_active AND o.status <> 'inactive'`, [username])
   const found = admin || member
   must(found && checkPassword(password, found.password_hash), 'Wrong username or password', 401)
   // Upgrade a pre-bcrypt hash now that we know the password is right
-  if (isLegacyHash(found.password_hash)) await q(`UPDATE ${admin ? 'admin' : 'member'} SET password_hash = ? WHERE id = ?`, [hashPassword(password), found.id])
+  if (isLegacyHash(found.password_hash)) await q(`UPDATE ${admin ? 'admin' : 'organization_member'} SET password_hash = ? WHERE id = ?`, [hashPassword(password), found.id])
   const sid = randomBytes(24).toString('hex')
   sessions.set(sid, { kind: admin ? 'admin' : 'member', id: found.id })
   res.setHeader('Set-Cookie', `sid=${sid}; HttpOnly; SameSite=Lax; Path=/`)
@@ -155,12 +157,12 @@ api.get('/me', async (req, res) => {
 // Self-service: current password, then a new one that meets the strength rule. Other sessions are signed out.
 api.put('/me/password', auth(), async (req, res) => {
   const { current = '', password = '' } = req.body
-  const row = await one(`SELECT password_hash FROM ${req.user.kind} WHERE id = ?`, [req.user.id])
+  const row = await one(`SELECT password_hash FROM ${TBL[req.user.kind]} WHERE id = ?`, [req.user.id])
   must(checkPassword(current, row.password_hash), 'Your current password is wrong', 403)
   const problem = passwordProblem(password, req.user.username)
   must(!problem, problem)
   must(password !== current, 'Pick a password you have not just used')
-  await q(`UPDATE ${req.user.kind} SET password_hash = ? WHERE id = ?`, [hashPassword(password), req.user.id])
+  await q(`UPDATE ${TBL[req.user.kind]} SET password_hash = ? WHERE id = ?`, [hashPassword(password), req.user.id])
   endSessions(req.user.kind, req.user.id, cookie(req).sid)
   await log(req.user.org_id, req.actor, 'password.change', 'Changed own password; other sessions signed out', req.user.id)
   res.json({ ok: true })
@@ -169,7 +171,7 @@ api.put('/me/password', auth(), async (req, res) => {
 // One-time link: check it, then set the password
 const tokenRow = async (token) => {
   const t = await one(`SELECT t.id, t.purpose, t.admin_id, t.member_id, COALESCE(a.username, m.username) username, m.org_id
-    FROM password_token t LEFT JOIN admin a ON a.id = t.admin_id LEFT JOIN member m ON m.id = t.member_id
+    FROM password_token t LEFT JOIN admin a ON a.id = t.admin_id LEFT JOIN organization_member m ON m.id = t.member_id
     WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > NOW()`, [sha(String(token))])
   must(t, 'This link is invalid or has expired. Ask for a new one.', 404)
   return t
@@ -180,7 +182,7 @@ api.post('/password-link/:token', async (req, res) => {
   const problem = passwordProblem(password, t.username)
   must(!problem, problem)
   const [kind, id] = t.admin_id ? ['admin', t.admin_id] : ['member', t.member_id]
-  await q(`UPDATE ${kind} SET password_hash = ? WHERE id = ?`, [hashPassword(password), id])
+  await q(`UPDATE ${TBL[kind]} SET password_hash = ? WHERE id = ?`, [hashPassword(password), id])
   await q('UPDATE password_token SET used_at = NOW() WHERE id = ?', [t.id])
   endSessions(kind, id)
   await log(t.org_id ?? null, t.username, `password.${t.purpose}`, t.purpose === 'setup' ? 'Set password from a one-time link' : 'Reset password from a one-time link', id)
@@ -216,11 +218,11 @@ api.get('/public/events/:id', async (req, res) => {
 
 // Public organization profile (accredited orgs only)
 api.get('/public/orgs/:id', async (req, res) => {
-  const org = await one("SELECT id, name, acronym, org_type, description, mission, how_to_join, contact, adviser, socials, logo_file, banner_file FROM organization WHERE id = ? AND status = 'accredited'", [req.params.id])
+  const org = await one('SELECT id, name, acronym, org_type, description, mission, how_to_join, contact, adviser, socials, logo_file, banner_file FROM v_accredited_organization WHERE id = ?', [req.params.id])
   if (!org) return res.status(404).json({ error: 'Organization not found.' })
   res.json({
     org,
-    officers: await q(`SELECT m.full_name, COALESCE(m.position, r.name) position FROM member m JOIN org_role r ON r.id = m.role_id
+    officers: await q(`SELECT m.full_name, COALESCE(m.position, r.name) position FROM organization_member m JOIN org_role r ON r.id = m.role_id
       WHERE m.org_id = ? AND m.is_active AND NOT r.is_default ORDER BY r.rank_no, m.full_name`, [org.id]),
     events: await q(`SELECT id, title, venue_name, start_date, end_date FROM activity
       WHERE org_id = ? AND published_at IS NOT NULL AND status <> 'rejected' AND end_date >= CURDATE() ORDER BY start_date`, [org.id]),
@@ -250,7 +252,7 @@ api.get('/files/:id', auth(), async (req, res) => {
   const f = await one('SELECT id, org_id, original_name, stored_name, mime FROM file WHERE id = ?', [req.params.id])
   must(f, 'File not found', 404)
   // Personal Data Sheets: OSA needs view.pds; in the org, only roles that see the member list (or the member themself)
-  const pdsOf = await one('SELECT id FROM member WHERE pds_file_id = ?', [f.id])
+  const pdsOf = await one('SELECT id FROM organization_member WHERE pds_file_id = ?', [f.id])
   const ok = req.user.kind === 'admin'
     ? (pdsOf ? can(req, 'view.pds') : can(req, 'view.org_files') || can(req, 'view.activities') || can(req, 'view.orgs'))
     : f.org_id === req.user.org_id && (pdsOf ? can(req, 'view.members') || pdsOf.id === req.user.id : can(req, 'view.files') || can(req, 'view.activities'))
@@ -274,9 +276,8 @@ async function activityDetail(id, orgId) {
 }
 
 // school_year: the term's year for accreditation files, the activity's year for activity files
-const submissionsWhere = (where, args) => q(`SELECT * FROM (SELECT s.id, s.org_id, s.term_id, COALESCE(t.school_year, (SELECT y.id FROM school_year y WHERE a.start_date BETWEEN y.starts_on AND y.ends_on)) school_year, s.requirement_name, s.activity_id, s.member_id, s.file_id, s.status, s.remarks, s.submitted_by, s.reviewed_by, s.created_at, s.updated_at, f.original_name file_name, o.name org_name, a.title activity_title, m.full_name member_name
-  FROM submission s JOIN file f ON f.id = s.file_id JOIN organization o ON o.id = s.org_id
-  LEFT JOIN activity a ON a.id = s.activity_id LEFT JOIN member m ON m.id = s.member_id LEFT JOIN org_term t ON t.id = s.term_id) s
+// v_submission_detail (migration 020) joins each submitted file to its file, organization, activity, member and school year
+const submissionsWhere = (where, args) => q(`SELECT * FROM v_submission_detail s
   WHERE ${where} ORDER BY s.updated_at DESC`, args)
 
 // ---------- shared: Discord-style roles ----------
@@ -320,7 +321,7 @@ function mountRoles(r, { table, people, cat, scope, orgOf }) {
   // Everyone and their role, for the editor's Members tab
   r.get('/roles/people', need(`view.${cat === ORG_PERMS ? 'members' : 'staff'}`), async (req, res) => {
     const s = scope(req)
-    res.json(await q(`SELECT p.id, p.${people === 'member' ? 'full_name' : 'display_name'} name, p.username, p.role_id FROM ${people} p
+    res.json(await q(`SELECT p.id, p.${people === 'organization_member' ? 'full_name' : 'display_name'} name, p.username, p.role_id FROM ${people} p
       WHERE p.is_active AND ${s.sql.replace(/org_id/g, 'p.org_id')} ORDER BY name`, s.args))
   })
 
@@ -349,15 +350,15 @@ function mountRoles(r, { table, people, cat, scope, orgOf }) {
     const role = await getRole(req, req.params.id)
     must(!role.is_system && !role.is_default && outranks(req, role.rank_no), 'This role cannot be deleted', 403)
     must(!(await one(`SELECT id FROM ${people} WHERE role_id = ? ${role.org_id ? 'AND is_active' : ''}`, [role.id])), 'Move everyone out of this role first')
-    if (role.org_id) await q('UPDATE member SET role_id = (SELECT id FROM org_role WHERE org_id = ? AND is_default) WHERE role_id = ?', [role.org_id, role.id])
+    if (role.org_id) await q('UPDATE organization_member SET role_id = (SELECT id FROM org_role WHERE org_id = ? AND is_default) WHERE role_id = ?', [role.org_id, role.id])
     await q(`DELETE FROM ${table} WHERE id = ?`, [role.id])
     await log(orgOf(req), req.actor, 'role.delete', `Deleted role "${role.name}"`)
     res.json({ ok: true })
   })
 
-  r.put(`/${people === 'member' ? 'members' : 'staff'}/:id/role`, need('act.roles_assign'), async (req, res) => {
+  r.put(`/${people === 'organization_member' ? 'members' : 'staff'}/:id/role`, need('act.roles_assign'), async (req, res) => {
     const s = scope(req)
-    const person = await one(`SELECT p.id, p.${people === 'member' ? 'full_name' : 'display_name'}, t.rank_no, t.is_system, t.name role_name FROM ${people} p JOIN ${table} t ON t.id = p.role_id WHERE p.id = ? AND ${s.sql.replace(/org_id/g, 'p.org_id')}`, [req.params.id, ...s.args])
+    const person = await one(`SELECT p.id, p.${people === 'organization_member' ? 'full_name' : 'display_name'}, t.rank_no, t.is_system, t.name role_name FROM ${people} p JOIN ${table} t ON t.id = p.role_id WHERE p.id = ? AND ${s.sql.replace(/org_id/g, 'p.org_id')}`, [req.params.id, ...s.args])
     must(person, 'Not found', 404)
     const role = await getRole(req, req.body.role_id)
     must(!person.is_system, 'The top role cannot be demoted', 403)
@@ -584,9 +585,9 @@ api.post('/posts/:id/hide', auth('admin'), need('act.posts_moderate'), async (re
 // active member, in each case only if that role is the top role or has act.speak_as_org.
 async function speakOrgs(u) {
   if (u.kind !== 'member') return []
-  const rows = await q(`SELECT o.id, o.name, o.acronym, o.logo_file, r.is_system, r.perms FROM member m
+  const rows = await q(`SELECT o.id, o.name, o.acronym, o.logo_file, r.is_system, r.perms FROM organization_member m
     JOIN organization o ON o.id = m.org_id JOIN org_role r ON r.id = m.role_id
-    WHERE m.is_active AND o.status <> 'inactive' AND (m.id = ? OR (m.student_id IS NOT NULL AND m.student_id = (SELECT student_id FROM member WHERE id = ?)))
+    WHERE m.is_active AND o.status <> 'inactive' AND (m.id = ? OR (m.student_id IS NOT NULL AND m.student_id = (SELECT student_id FROM organization_member WHERE id = ?)))
     ORDER BY m.id = ? DESC, o.name`, [u.id, u.id, u.id])
   return rows.filter((r) => r.is_system || JSON.parse(r.perms).includes('act.speak_as_org')).map(({ id, name, acronym, logo_file }) => ({ id, name, acronym, logo_file }))
 }
@@ -688,7 +689,7 @@ org.get('/overview', async (req, res) => {
     files: can(req, 'view.files') ? await q(`SELECT s.status, COUNT(*) n FROM submission s LEFT JOIN org_term t ON t.id = s.term_id LEFT JOIN activity a ON a.id = s.activity_id
       WHERE s.org_id = ? AND (t.school_year = ? OR a.start_date BETWEEN ? AND ?) GROUP BY s.status`, [id, yid, from, to]) : [],
     activities: can(req, 'view.activities') ? await q('SELECT status, COUNT(*) n FROM activity WHERE org_id = ? AND start_date BETWEEN ? AND ? GROUP BY status', [id, from, to]) : [],
-    missingPds: can(req, 'view.members') ? (await one('SELECT COUNT(*) n FROM member WHERE org_id = ? AND is_active AND pds_file_id IS NULL', [id])).n : 0,
+    missingPds: can(req, 'view.members') ? (await one('SELECT COUNT(*) n FROM organization_member WHERE org_id = ? AND is_active AND pds_file_id IS NULL', [id])).n : 0,
   })
 })
 
@@ -743,7 +744,7 @@ org.post('/submissions', need('act.files_submit'), upload.single('file'), async 
     term_id = t.id
   }
   if (activity_id) must(await one('SELECT id FROM activity WHERE id = ? AND org_id = ?', [activity_id, mine(req)]), 'Activity not found')
-  if (member_id) must(await one('SELECT id FROM member WHERE id = ? AND org_id = ?', [member_id, mine(req)]), 'Member not found')
+  if (member_id) must(await one('SELECT id FROM organization_member WHERE id = ? AND org_id = ?', [member_id, mine(req)]), 'Member not found')
   const file_id = await saveFile(req.file, mine(req))
   const id = (await q('INSERT INTO submission SET ?', [{ org_id: mine(req), term_id, requirement_name: name, activity_id, member_id, file_id, submitted_by: req.user.name }])).insertId
   await log(mine(req), req.actor, 'file.submit', `Submitted "${name}" (${req.file.originalname})`)
@@ -792,6 +793,8 @@ async function activityFields(body) {
 }
 
 org.post('/activities', need('act.activities_manage'), async (req, res) => {
+  // Rule R11 (trigger trg_activity_accredited) also enforces this in the database
+  must((await one('SELECT status FROM organization WHERE id = ?', [mine(req)]))?.status === 'accredited', 'Only accredited organizations can propose activities', 403)
   const f = await activityFields(req.body)
   const id = (await q('INSERT INTO activity SET ?', [{ ...f, org_id: mine(req), created_by: req.user.id }])).insertId
   await log(mine(req), req.actor, 'activity.create', `Requested "${f.title}" at ${f.venue_name}${f.venue_unlisted ? ' (unlisted)' : ''}`)
@@ -827,6 +830,7 @@ org.post('/activities/:id/report', need('act.activities_manage'), upload.single(
   must(a && a.status === 'approved', 'Only approved activities take an accomplishment report')
   must(a.end_date <= new Date().toISOString().slice(0, 10), 'File the accomplishment report after the event')
   must(text(req.body.summary), 'Write a short summary')
+  must(req.body.participants == null || req.body.participants === '' || (Number.isInteger(+req.body.participants) && +req.body.participants >= 0), 'Participants must be a whole number, 0 or more')
   const file_id = await saveFile(req.file, mine(req))
   await q('UPDATE activity SET report_summary = ?, report_participants = ?, report_file_id = ?, reported_at = NOW() WHERE id = ?',
     [text(req.body.summary), +req.body.participants || null, file_id, a.id])
@@ -838,7 +842,7 @@ org.post('/activities/:id/report', need('act.activities_manage'), upload.single(
 org.get('/members', need('view.members'), async (req, res) => {
   res.json(await q(`SELECT m.id, m.full_name, m.student_id, m.email, m.position, m.parent_id, m.pds_file_id, m.username IS NOT NULL has_login, m.username,
       r.id role_id, r.name role_name, r.rank_no, r.is_system
-    FROM member m JOIN org_role r ON r.id = m.role_id WHERE m.org_id = ? AND m.is_active ORDER BY r.rank_no, m.full_name`, [mine(req)]))
+    FROM organization_member m JOIN org_role r ON r.id = m.role_id WHERE m.org_id = ? AND m.is_active ORDER BY r.rank_no, m.full_name`, [mine(req)]))
 })
 
 const pdfOnly = (f) => must(f && f.mimetype === 'application/pdf', 'The Personal Data Sheet must be a PDF')
@@ -849,7 +853,7 @@ org.post('/members', need('act.members_manage'), upload.single('pds'), async (re
   pdfOnly(req.file)
   const role = await one('SELECT id FROM org_role WHERE org_id = ? AND is_default', [mine(req)])
   const pds_file_id = await saveFile(req.file, mine(req))
-  const id = (await q('INSERT INTO member SET ?', [{
+  const id = (await q('INSERT INTO organization_member SET ?', [{
     org_id: mine(req), full_name, student_id: text(req.body.student_id) || null, email: text(req.body.email) || null,
     position: text(req.body.position) || 'Member', role_id: role.id, pds_file_id,
   }])).insertId
@@ -858,7 +862,7 @@ org.post('/members', need('act.members_manage'), upload.single('pds'), async (re
 })
 
 async function myMember(req) {
-  const m = await one('SELECT m.id, m.org_id, m.full_name, m.position, m.parent_id, m.username, r.rank_no, r.is_system FROM member m JOIN org_role r ON r.id = m.role_id WHERE m.id = ? AND m.org_id = ? AND m.is_active', [req.params.id, mine(req)])
+  const m = await one('SELECT m.id, m.org_id, m.full_name, m.position, m.parent_id, m.username, r.rank_no, r.is_system FROM organization_member m JOIN org_role r ON r.id = m.role_id WHERE m.id = ? AND m.org_id = ? AND m.is_active', [req.params.id, mine(req)])
   must(m, 'Member not found', 404)
   return m
 }
@@ -874,11 +878,11 @@ org.put('/members/:id', async (req, res) => {
     must(can(req, 'act.profile_edit') || can(req, 'act.members_manage'), 'Your role cannot edit the Organization Chart', 403)
     const parent = +b.parent_id || null
     must(parent !== m.id, 'A member cannot report to themselves')
-    if (parent) must(await one('SELECT id FROM member WHERE id = ? AND org_id = ? AND is_active', [parent, mine(req)]), 'Pick a member from this organization')
+    if (parent) must(await one('SELECT id FROM organization_member WHERE id = ? AND org_id = ? AND is_active', [parent, mine(req)]), 'Pick a member from this organization')
     Object.assign(changes, { position: text(b.position) || m.position, parent_id: parent })
   }
   must(Object.keys(changes).length, 'Nothing to change')
-  await q('UPDATE member SET ? WHERE id = ?', [changes, m.id])
+  await q('UPDATE organization_member SET ? WHERE id = ?', [changes, m.id])
   await log(mine(req), req.actor, 'member.update', `Updated ${m.full_name}: ${Object.keys(changes).join(', ')}`)
   res.json({ ok: true })
 })
@@ -886,7 +890,7 @@ org.put('/members/:id', async (req, res) => {
 org.post('/members/:id/pds', need('act.members_manage'), upload.single('pds'), async (req, res) => {
   const m = await myMember(req)
   pdfOnly(req.file)
-  await q('UPDATE member SET pds_file_id = ? WHERE id = ?', [await saveFile(req.file, mine(req)), m.id])
+  await q('UPDATE organization_member SET pds_file_id = ? WHERE id = ?', [await saveFile(req.file, mine(req)), m.id])
   await log(mine(req), req.actor, 'member.pds', `Uploaded Personal Data Sheet for ${m.full_name}`)
   res.json({ ok: true })
 })
@@ -896,8 +900,8 @@ org.post('/members/:id/login', need('act.members_manage'), async (req, res) => {
   must(req.user.is_system || req.user.rank_no < m.rank_no || m.id === req.user.id, 'You can only manage members ranked below you', 403)
   const username = text(req.body.username) || m.username
   must(/^[\w.@-]{3,50}$/.test(username || ''), 'Username: 3 to 50 letters, numbers, dots or dashes')
-  must(!(await one('SELECT id FROM member WHERE username = ? AND id <> ? UNION SELECT id FROM admin WHERE username = ?', [username, m.id, username])), 'That username is taken')
-  await q('UPDATE member SET username = ? WHERE id = ?', [username, m.id])
+  must(!(await one('SELECT id FROM organization_member WHERE username = ? AND id <> ? UNION SELECT id FROM admin WHERE username = ?', [username, m.id, username])), 'That username is taken')
+  await q('UPDATE organization_member SET username = ? WHERE id = ?', [username, m.id])
   const link = await passwordLink(req, 'member', m.id, m.username ? 'reset' : 'setup')
   await log(mine(req), req.actor, 'member.login', `Issued portal sign-in for ${m.full_name} (${username})`)
   res.json({ username, ...link })
@@ -907,13 +911,13 @@ org.delete('/members/:id', need('act.members_manage'), async (req, res) => {
   const m = await myMember(req)
   must(!m.is_system, 'The top leader cannot be removed', 403)
   must(req.user.is_system || req.user.rank_no < m.rank_no, 'You can only remove members ranked below you', 403)
-  await q('UPDATE member SET is_active = FALSE, parent_id = NULL WHERE id = ?', [m.id])
-  await q('UPDATE member SET parent_id = ? WHERE parent_id = ?', [m.parent_id, m.id])
+  await q('UPDATE organization_member SET is_active = FALSE, parent_id = NULL WHERE id = ?', [m.id])
+  await q('UPDATE organization_member SET parent_id = ? WHERE parent_id = ?', [m.parent_id, m.id])
   await log(mine(req), req.actor, 'member.remove', `Removed ${m.full_name}`)
   res.json({ ok: true })
 })
 
-mountRoles(org, { table: 'org_role', people: 'member', cat: ORG_PERMS, scope: (req) => ({ sql: 'org_id = ?', args: [mine(req)] }), orgOf: mine })
+mountRoles(org, { table: 'org_role', people: 'organization_member', cat: ORG_PERMS, scope: (req) => ({ sql: 'org_id = ?', args: [mine(req)] }), orgOf: mine })
 
 
 // Change log page: ?actor= (name contains), ?action= (type, e.g. post or post.create), ?from=&to= (YYYY-MM-DD), ?page= (50 a page)
@@ -996,51 +1000,28 @@ adm.get('/activities/:id', need('view.activities'), async (req, res) => {
   res.json({ ...a, can_act: canRoute(req, a, a.steps) })
 })
 
+// Business rules R1-R5 live in the database (migration 020). Their errors (MySQL errno 5400-5404) become HTTP errors here.
+const RULE_STATUS = { 5400: 400, 5401: 400, 5403: 403, 5404: 404 }
+async function callRule(sql, args) {
+  try { return (await pool.query(sql, args))[0][0][0] } catch (e) { throw RULE_STATUS[e.errno] ? fail(RULE_STATUS[e.errno], e.sqlMessage) : e }
+}
+
 adm.post('/activities/:id/decide', need('act.activities_route'), async (req, res) => {
-  const list = await steps()
-  const a = await one('SELECT id, org_id, title, activity_type, location, venue_name, venue_unlisted, address, lat, lng, place_id, start_date, end_date, description, poster_file, status, step_index, published_at, reject_reason, report_summary, report_participants, report_file_id, reported_at, created_by, created_at FROM activity WHERE id = ?', [req.params.id])
-  must(a, 'Not found', 404)
-  must(canRoute(req, a, list), 'This step is not yours to act on', 403)
-  const step = list[a.step_index], reason = text(req.body.reason)
-  const action = req.body.action
-  must(['approve', 'revise', 'reject'].includes(action), 'Unknown action')
-  must(action !== 'reject' || reason, 'A reason is required to reject')
-  if (action === 'approve') {
-    // every required document must be in and approved first (participant documents too, for trips outside campus)
-    const reqs = await q('SELECT name, category FROM requirement WHERE category IN (?)', [a.location === 'in' ? ['activity_in'] : ['activity_out_org', 'activity_out_individual']])
-    const subs = await q('SELECT requirement_name, member_id, status FROM submission WHERE activity_id = ?', [a.id])
-    const members = [...new Set(subs.filter((s) => s.member_id).map((s) => s.member_id))]
-    const missing = reqs.flatMap((r) => (r.category === 'activity_out_individual' ? members : [null])
-      .filter((m) => !subs.some((s) => s.requirement_name === r.name && (s.member_id || null) === m && s.status === 'approved')).map(() => r.name))
-    must(!missing.length, `Approve the required documents first: ${[...new Set(missing)].join(', ')}`)
-    const next = a.step_index + 1
-    const publishes = step.publishes || (!list.some((s) => s.publishes) && next === list.length)
-    await q('UPDATE activity SET step_index = ?, status = ?, published_at = IF(?, NOW(), published_at) WHERE id = ?',
-      [next, next >= list.length ? 'approved' : 'pending', publishes, a.id])
-  } else {
-    await q('UPDATE activity SET status = ?, reject_reason = ?, published_at = NULL WHERE id = ?', [action === 'reject' ? 'rejected' : 'to_revise', reason || null, a.id])
-  }
+  const action = req.body.action, reason = text(req.body.reason)
+  // sp_decide_activity: checks the step is yours, a reject has a reason, approve needs every document approved, then moves the activity on
+  const a = await callRule('CALL sp_decide_activity(?,?,?,?,?,?)', [req.params.id, action, reason, req.actor, req.user.role_id ?? null, !!req.user.is_system])
   const verb = { approve: 'approved', revise: 'to_revise', reject: 'rejected' }[action]
-  await q('INSERT INTO approval (activity_id, step_name, action, actor, reason) VALUES (?,?,?,?,?)', [a.id, step.name, verb, req.actor, reason || null])
-  const msg = `"${a.title}": ${step.name} ${{ approve: 'approved', revise: 'returned it for revision', reject: 'rejected it' }[action]}${reason ? `. Reason: ${reason}` : ''}`
-  await notify(a.org_id, msg, `/org/activities/${a.id}`)
+  const msg = `"${a.title}": ${a.step_name} ${{ approve: 'approved', revise: 'returned it for revision', reject: 'rejected it' }[action]}${reason ? `. Reason: ${reason}` : ''}`
+  await notify(a.org_id, msg, `/org/activities/${req.params.id}`)
   await log(a.org_id, req.actor, `activity.${verb}`, msg)
   res.json({ ok: true })
 })
 
-// Send an activity back to an earlier step (undo an approval). Only the role that owns that step, or the system role.
-// The activity is unpublished until it is approved again.
+// Send an activity back to an earlier step (undo an approval). sp_revert_activity checks the role and unpublishes it.
 adm.post('/activities/:id/revert', need('act.activities_route'), async (req, res) => {
-  const list = await steps()
-  const a = await one('SELECT id, org_id, title, step_index, status FROM activity WHERE id = ?', [req.params.id])
-  must(a, 'Not found', 404)
-  const to = Math.floor(+req.body.step), step = list[to]
-  must(step && to < a.step_index, 'Pick a step that is already done')
-  must(req.user.is_system || !step.admin_role_id || step.admin_role_id === req.user.role_id, 'Only the role for this step can revert it', 403)
-  await q("UPDATE activity SET step_index = ?, status = 'pending', reject_reason = NULL, published_at = NULL WHERE id = ?", [to, a.id])
-  await q("INSERT INTO approval (activity_id, step_name, action, actor, reason) VALUES (?,?, 'reverted', ?,?)", [a.id, step.name, req.actor, text(req.body.reason) || null])
-  const msg = `"${a.title}" was sent back to ${step.name}`
-  await notify(a.org_id, msg, `/org/activities/${a.id}`)
+  const a = await callRule('CALL sp_revert_activity(?,?,?,?,?,?)', [req.params.id, Math.floor(+req.body.step) || -1, text(req.body.reason), req.actor, req.user.role_id ?? null, !!req.user.is_system])
+  const msg = `"${a.title}" was sent back to ${a.step_name}`
+  await notify(a.org_id, msg, `/org/activities/${req.params.id}`)
   await log(a.org_id, req.actor, 'activity.reverted', msg)
   res.json({ ok: true })
 })
@@ -1057,8 +1038,8 @@ adm.post('/activities/:id/add-venue', need('act.settings_edit'), async (req, res
 // Organizations. Accounts are issued by OSA only (spec 4.1 A).
 adm.get('/orgs', need('view.orgs'), async (req, res) => {
   res.json(await q(`SELECT o.id, o.name, o.acronym, o.org_type, o.description, o.adviser, o.mission, o.how_to_join, o.contact, o.socials, o.logo_file, o.banner_file, o.status, o.created_at, m.full_name leader, m.username leader_username, m.email leader_email,
-      (SELECT COUNT(*) FROM member x WHERE x.org_id = o.id AND x.is_active) members
-    FROM organization o LEFT JOIN org_role r ON r.org_id = o.id AND r.is_system LEFT JOIN member m ON m.role_id = r.id AND m.is_active
+      (SELECT COUNT(*) FROM organization_member x WHERE x.org_id = o.id AND x.is_active) members
+    FROM organization o LEFT JOIN org_role r ON r.org_id = o.id AND r.is_system LEFT JOIN organization_member m ON m.role_id = r.id AND m.is_active
     ORDER BY o.name`))
 })
 
@@ -1066,21 +1047,22 @@ adm.get('/orgs/:id/members', need('view.orgs'), async (req, res) => {
   // Personal details only for roles with view.pds
   const personal = can(req, 'view.pds') ? 'm.student_id, m.email, m.pds_file_id,' : ''
   res.json(await q(`SELECT m.id, m.full_name, ${personal} m.position, m.parent_id, r.name role_name, r.rank_no
-    FROM member m JOIN org_role r ON r.id = m.role_id WHERE m.org_id = ? AND m.is_active ORDER BY r.rank_no, m.full_name`, [req.params.id]))
+    FROM organization_member m JOIN org_role r ON r.id = m.role_id WHERE m.org_id = ? AND m.is_active ORDER BY r.rank_no, m.full_name`, [req.params.id]))
 })
 
 adm.post('/orgs', need('act.orgs_manage'), async (req, res) => {
   const b = req.body, name = text(b.name), leader = text(b.leader_name), username = text(b.leader_username)
   must(name && leader, 'Enter the organization and leader names')
+  must(!text(b.org_type) || ['academic', 'cultural', 'sports', 'civic', 'religious'].includes(text(b.org_type)), 'Pick an organization type') // chk_org_type in the database
   must(/^[\w.@-]{3,50}$/.test(username), 'Leader username: 3 to 50 letters, numbers, dots or dashes')
   must(!(await one('SELECT id FROM organization WHERE name = ?', [name])), 'That organization already exists')
-  must(!(await one('SELECT id FROM member WHERE username = ? UNION SELECT id FROM admin WHERE username = ?', [username, username])), 'That username is taken')
+  must(!(await one('SELECT id FROM organization_member WHERE username = ? UNION SELECT id FROM admin WHERE username = ?', [username, username])), 'That username is taken')
   const id = (await q('INSERT INTO organization SET ?', [{ name, acronym: text(b.acronym) || null, org_type: text(b.org_type) || 'academic', adviser: text(b.adviser) || null }])).insertId
   const lead = (await q('INSERT INTO org_role SET ?', [{ org_id: id, name: text(b.leader_title) || 'President', rank_no: 0, perms: '[]', is_system: true }])).insertId
   await q('INSERT INTO org_role SET ?', [{ org_id: id, name: 'Member', rank_no: 9, perms: JSON.stringify(['view.activities', 'view.announcements', 'view.posts']), is_default: true }])
   const cur = await currentYear()
   if (cur) await q('INSERT INTO org_term SET ?', [{ org_id: id, school_year: cur.id, track: 'new' }])
-  const leadId = (await q('INSERT INTO member SET ?', [{ org_id: id, full_name: leader, email: text(b.leader_email) || null, student_id: text(b.leader_student_id) || null, position: text(b.leader_title) || 'President', role_id: lead, username }])).insertId
+  const leadId = (await q('INSERT INTO organization_member SET ?', [{ org_id: id, full_name: leader, email: text(b.leader_email) || null, student_id: text(b.leader_student_id) || null, position: text(b.leader_title) || 'President', role_id: lead, username }])).insertId
   await log(id, req.actor, 'org.create', `Created organization "${name}" and issued an account to ${leader} (${username})`)
   res.json({ id, username, email: text(b.leader_email), ...(await passwordLink(req, 'member', leadId, 'setup')) })
 })
@@ -1098,7 +1080,7 @@ adm.put('/orgs/:id', need('act.orgs_manage'), async (req, res) => {
 })
 
 adm.post('/orgs/:id/reset-password', need('act.orgs_manage'), async (req, res) => {
-  const m = await one('SELECT m.id, m.org_id, m.full_name, m.username, m.email FROM member m JOIN org_role r ON r.id = m.role_id AND r.is_system WHERE m.org_id = ? AND m.is_active', [req.params.id])
+  const m = await one('SELECT m.id, m.org_id, m.full_name, m.username, m.email FROM organization_member m JOIN org_role r ON r.id = m.role_id AND r.is_system WHERE m.org_id = ? AND m.is_active', [req.params.id])
   must(m, 'This organization has no leader account')
   const link = await passwordLink(req, 'member', m.id, 'reset')
   await log(m.org_id, req.actor, 'org.password', `Issued a password reset link for the leader account (${m.username})`, m.id)
@@ -1114,7 +1096,7 @@ adm.get('/staff', need('view.staff'), async (req, res) => {
 adm.post('/staff', need('act.staff_manage'), async (req, res) => {
   const username = text(req.body.username), display_name = text(req.body.display_name)
   must(display_name && /^[\w.@-]{3,50}$/.test(username), 'Enter a name and a username (3 to 50 letters, numbers, dots or dashes)')
-  must(!(await one('SELECT id FROM member WHERE username = ? UNION SELECT id FROM admin WHERE username = ?', [username, username])), 'That username is taken')
+  must(!(await one('SELECT id FROM organization_member WHERE username = ? UNION SELECT id FROM admin WHERE username = ?', [username, username])), 'That username is taken')
   const role = await one('SELECT id, name, rank_no, is_system FROM admin_role WHERE id = ?', [req.body.role_id])
   must(role && !role.is_system && (req.user.is_system || req.user.rank_no < role.rank_no), 'Pick a role ranked below yours')
   // Unusable random hash until the person sets their own password from the setup link

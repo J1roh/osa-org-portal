@@ -19,7 +19,6 @@ export const MAX_MB = Math.max(...Object.values(FILE_TYPES).map((t) => t.maxMb))
 const extOf = (name = '') => (name.match(/\.[^.]+$/)?.[0] || '').toLowerCase()
 export const kindOf = (name) => Object.keys(FILE_TYPES).find((k) => FILE_TYPES[k].exts.includes(extOf(name)))
 export const acceptOf = (kinds = DOC_KINDS) => kinds.flatMap((k) => FILE_TYPES[k].exts).join(',')
-export const limitText = (kinds = DOC_KINDS) => kinds.map((k) => `${FILE_TYPES[k].label} up to ${FILE_TYPES[k].maxMb} MB`).join(', ')
 
 // Returns a message for a file we won't take, or '' when it is fine. `size` is skipped when unknown.
 export function fileProblem({ name, type, size }, kinds = DOC_KINDS) {

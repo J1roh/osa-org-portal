@@ -8,6 +8,7 @@
     "build": "vite build",
     "start": "set NODE_ENV=production&& node server/index.js",
     "test": "node server/check.js",
+    "check:all": "node server/check-all.js",
     "postinstall": "node -e \"require('fs').copyFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs','public/maplibre-gl-worker.mjs')\"",
     "migrate": "node server/migrate.js up",
     "migrate:down": "node server/migrate.js down",

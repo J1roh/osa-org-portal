@@ -37,6 +37,13 @@ const { data: { id } } = await leader('/org/activities', { method: 'POST', body:
 
 // Routing: SWDU -> Director (publishes) -> VCSAS
 check('director cannot skip SWDU step', (await director(`/admin/activities/${id}/decide`, { method: 'POST', body: { action: 'approve' } })).status === 403)
+// Rule R2 (fn_missing_documents): no approval until every required document is approved
+check('approve blocked while documents are missing', (await swdu(`/admin/activities/${id}/decide`, { method: 'POST', body: { action: 'approve' } })).status === 400)
+for (const name of ['LIB (Line-Item Budget)', 'Program Design', 'SARF (Student Activity Request Form)']) {
+  const f = pdf(); f.append('requirement_name', name); f.append('activity_id', id)
+  const { data: { id: sid } } = await leader('/org/submissions', { method: 'POST', form: f })
+  await staff(`/admin/submissions/${sid}`, { method: 'PUT', body: { status: 'approved' } })
+}
 check('SWDU endorses', (await swdu(`/admin/activities/${id}/decide`, { method: 'POST', body: { action: 'approve' } })).status === 200)
 check('reject needs a reason', (await director(`/admin/activities/${id}/decide`, { method: 'POST', body: { action: 'reject', reason: '  ' } })).status === 400)
 check('director approves', (await director(`/admin/activities/${id}/decide`, { method: 'POST', body: { action: 'approve' } })).status === 200)
@@ -65,6 +72,14 @@ const lead = members.find((m) => m.is_system)
 check('top leader cannot be demoted', (await leader(`/org/members/${lead.id}/role`, { method: 'PUT', body: { role_id: secretary.id } })).status === 403)
 check('member needs a PDS PDF', (await leader('/org/members', { method: 'POST', body: { full_name: 'No PDS' } })).status === 400)
 check('change log records role changes', (await leader('/org/logs')).data.items.some((l) => l.action === 'role.create'))
+
+// Documented rules added in migration 021 (Data Analyst AP-01, DB-07, DB-08)
+const pending = await session('2023300121', process.env.SEED_DEMO_PASSWORD)
+check('pending organization cannot propose an activity', (await pending('/org/activities', { method: 'POST', body: { ...base, venue_name: 'Cafet Hall' } })).status === 403)
+const past = (await leader('/org/activities')).data.list.find((a) => a.title === 'Freshmen Coding Bootcamp')
+const neg = new FormData(); neg.append('summary', 'x'); neg.append('participants', '-5')
+check('report participants cannot be negative', (await leader(`/org/activities/${past.id}/report`, { method: 'POST', form: neg })).status === 400)
+check('organization type must be a documented type', (await director('/admin/orgs', { method: 'POST', body: { name: 'Type Check Org', leader_name: 'A B', leader_username: 'type.check', org_type: 'gaming' } })).status === 400)
 
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll checks passed')
 process.exit(fails ? 1 : 0)

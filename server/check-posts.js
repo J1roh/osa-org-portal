@@ -18,7 +18,9 @@ const cff = await login('2023300121', process.env.SEED_DEMO_PASSWORD) // pending
 
 // seeded post shows publicly with photos, reactions, comment thread; no actor ids leak
 let pub = await anon('/posts?org=1')
-assert.equal(pub.data.length, 2); const seed = pub.data.find((p) => p.photos.length)
+// other check scripts may add posts first, so find the seeded one by its text and compare counts with this starting point
+const publicCount = pub.data.length, seed = pub.data.find((p) => p.body.startsWith('Freshmen Coding Bootcamp'))
+assert.ok(seed && publicCount >= 2, 'seeded CS3 posts are public')
 assert.equal(seed.photos.length, 2); assert.equal(seed.reactions.length, 2); assert.equal(seed.comments.length, 2)
 assert.ok(!JSON.stringify(pub.data).includes('"actor"'), 'actor ids hidden')
 assert.equal(seed.can.interact, false)
@@ -38,7 +40,7 @@ let r = await tryPhoto(new Blob(['%PDF-1.4 not a picture'], { type: 'image/png' 
 r = await tryPhoto(new Blob(['GIF89a'], { type: 'image/gif' }), 'a.gif'); assert.equal(r.status, 400); assert.match(r.data.error, /not allowed/)
 r = await tryPhoto(new Blob([readFileSync(new URL('./seed-media/cs3-logo.png', import.meta.url))], { type: 'image/jpeg' }), 'a.png'); assert.equal(r.status, 400); assert.match(r.data.error, /doesn't match/)
 r = await tryPhoto(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), new Uint8Array(6 * 1024 * 1024)], { type: 'image/png' }), 'big.png'); assert.equal(r.status, 400); assert.match(r.data.error, /too big/)
-r = await tryPhoto(new Blob([new Uint8Array(11 * 1024 * 1024)], { type: 'image/png' }), 'huge.png'); assert.equal(r.status, 400); assert.match(r.data.error, /up to 10 MB/)
+r = await tryPhoto(new Blob([new Uint8Array(11 * 1024 * 1024)], { type: 'image/png' }), 'huge.png'); assert.equal(r.status, 400); assert.match(r.data.error, /up to 5 MB/)
 assert.equal(kept(), before, 'rejected uploads are deleted')
 assert.equal((await kdt(`/posts/${made.data.id}`, { method: 'PUT', body: { body: 'hijack' } })).status, 403, 'other org cannot edit')
 
@@ -93,7 +95,7 @@ assert.equal((await osa(`/posts/${id}/hide`, { method: 'POST', body: { reason: '
 assert.ok(!(await anon('/posts?org=1')).data.some((p) => p.id === id), 'hidden from public')
 assert.equal((await cs3('/posts?org=1')).data.find((p) => p.id === id).hidden_reason, 'Contains private info')
 assert.equal((await kdt(`/posts/${id}/react`, { method: 'POST', body: { kind: 'like' } })).status, 404)
-assert.equal((await osa('/posts?hidden=1')).data.length, 1)
+assert.ok((await osa('/posts?hidden=1')).data.some((p) => p.id === id), 'OSA sees the removed post')
 assert.ok(!(await osa('/posts?org=1')).data.some((p) => p.id === id), 'removed post off OSA feed')
 assert.ok((await cs3('/org/overview')).data.notifications.some((n) => n.message.includes('Reason: Contains private info')))
 // org hides the removed post from its own feed; OSA still sees it; restore clears the dismissal
@@ -116,7 +118,7 @@ assert.equal((await kdt(`/posts/${pend.data.id}/react`, { method: 'POST', body: 
 assert.equal((await cs3(`/posts/${id}`, { method: 'PUT', body: { pinned: true } })).status, 200)
 assert.equal((await anon('/posts?org=1')).data[0].id, id)
 assert.equal((await cs3(`/posts/${id}`, { method: 'DELETE' })).status, 200)
-assert.equal((await anon('/posts?org=1')).data.length, 2)
+assert.equal((await anon('/posts?org=1')).data.length, publicCount, 'deleted post is gone')
 // reposts: OSA and other orgs share a public post into their own page; the org hears about it
 const share = (who, shared_post_id, body = '') => { const f = new FormData(); f.append('body', body); f.append('shared_post_id', shared_post_id); return who('/posts', { method: 'POST', form: f }) }
 const byOsa = await share(osa, seed.id, 'Great work, CS3!'); assert.equal(byOsa.status, 200, JSON.stringify(byOsa.data))

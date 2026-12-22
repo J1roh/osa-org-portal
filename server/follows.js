@@ -16,7 +16,7 @@ export async function followerSeries(org_id, weeks = 12) {
 
 export default function mountFollows({ api, auth, must }) {
   api.post('/orgs/:id/follow', auth(), async (req, res) => {
-    must(await one("SELECT id FROM organization WHERE id = ? AND status = 'accredited'", [req.params.id]), 'Organization not found', 404)
+    must(await one('SELECT id FROM v_accredited_organization WHERE id = ?', [req.params.id]), 'Organization not found', 404)
     // INSERT IGNORE + the UNIQUE (user_key, org_id) key: following twice is a no-op
     await q('INSERT IGNORE INTO org_follows SET ?', [{ ...who(req.user), org_id: +req.params.id }])
     res.json({ following: true, followers: (await one('SELECT COUNT(*) n FROM org_follows WHERE org_id = ?', [req.params.id])).n })
